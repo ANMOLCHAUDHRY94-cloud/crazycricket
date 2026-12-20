@@ -57,14 +57,23 @@ function newBall(){
 }
 function show(a,b){var m=$('msg');m.innerHTML=a+(b?'<span>'+b+'</span>':'');m.classList.add('on');clearTimeout(S.msgT);S.msgT=setTimeout(function(){m.classList.remove('on')},900)}
 function hud(){$('runs').textContent=S.runs;$('wk').textContent=S.wk;$('o').textContent='Over '+Math.floor(S.n/6)+'.'+(S.n%6)}
-function after(ms){S.phase='wait';setTimeout(function(){if(S.n>=6||S.wk<=0)end();else newBall()},ms)}
+function after(ms){S.phase='wait';setTimeout(function(){if(S.n>=6||S.wk<=0)end();else nextBall()},ms)}
+function nextBall(){
+  if(!camOn){newBall();return}
+  S.phase='ready';S.ball=null;
+  (function wait(){
+    if(S.phase!=='ready')return;
+    if(okFrames<12){show('Get ready','Step back until your shoulders and arms show');setTimeout(wait,150);return}
+    var c=3;(function tick(){if(c===0){newBall();return}show(String(c),'Ball coming');c--;setTimeout(tick,650)})();
+  })();
+}
 function end(){
   S.phase='over';var nb=S.runs>S.best;if(nb){S.best=S.runs;try{localStorage.setItem('sw_best',String(S.best))}catch(e){}}
   $('t').textContent=S.runs+' runs';
   $('d').textContent=(S.wk<=0?'All out. ':'Over complete. ')+(nb?'New best score.':'Best: '+S.best+'.');
   $('go').textContent='Play again';$('ov').classList.remove('hide');
 }
-function start(){S.runs=0;S.wk=2;S.n=0;hud();$('ov').classList.add('hide');newBall()}
+function start(){S.runs=0;S.wk=2;S.n=0;hud();$('ov').classList.add('hide');nextBall()}
 $('go').addEventListener('click',async function(){$('go').disabled=true;await initCam();$('go').disabled=false;start()});
 /* Shot logic. dx,dy = swipe vector. Exposed so a camera/wrist-speed tracker can call it. */
 function swing(dx,dy,lag){
@@ -82,7 +91,7 @@ function swing(dx,dy,lag){
 }
 window.RPCricket={swing:swing};
 /* Camera: wrist speed and direction from MediaPipe Pose. Tune SPEED and LAG on a real phone. */
-var SPEED=4,LAG=0.06,vid=$('v'),pose=null,hist=[],lastSw=0,camOn=false,busy=false,lastF=0;
+var live=null,okFrames=0,SPEED=4,LAG=0.06,vid=$('v'),pose=null,hist=[],lastSw=0,camOn=false,busy=false,lastF=0;
 var BASE='./vendor/mediapipe/',CDN='https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/';
 function loadPose(){return new Promise(function(ok){var s=document.createElement('script');s.src=CDN+'pose.js';s.onload=ok;s.onerror=ok;document.head.appendChild(s)})}
 function setSt(t){$('st').textContent=t}
@@ -107,10 +116,19 @@ async function camLoop(t){
 }
 function onPose(r){
   var p=r.poseLandmarks;
-  if(!p){setSt('Body not found. Step back and add light.');hist=[];return}
+  if(!p){okFrames=0;setSt('Body not found. Step back and add light.');hist=[];return}
   var sw=Math.hypot(p[11].x-p[12].x,p[11].y-p[12].y);
+  var good=sw<=.6&&sw>=.08;okFrames=good?okFrames+1:0;
   setSt(sw>.6?'Too close. Step back.':sw<.08?'Too far. Move closer.':'');
   var now=performance.now(),cur=[p[15],p[16]];
+  /* Live bat: sits on the wrist and points along the forearm (elbow to wrist), mirrored like the preview. */
+  var ar=(p[16].visibility>=p[15].visibility)?[p[14],p[16]]:[p[13],p[15]];
+  if(ar[0].visibility>.3&&ar[1].visibility>.3){
+    var tx=W*(1-ar[1].x),ty=H*(0.3+0.62*ar[1].y),ta=Math.atan2(-(ar[1].x-ar[0].x),-(ar[1].y-ar[0].y));
+    if(!live||now-live.t>500)live={x:tx,y:ty,a:ta,t:now};
+    var da=ta-live.a;while(da>Math.PI)da-=2*Math.PI;while(da<-Math.PI)da+=2*Math.PI;
+    live.a+=da*.55;live.x+=(tx-live.x)*.55;live.y+=(ty-live.y)*.55;live.t=now;
+  }
   hist.push({t:now,w:[{x:cur[0].x,y:cur[0].y,v:cur[0].visibility},{x:cur[1].x,y:cur[1].y,v:cur[1].visibility}],sw:Math.max(.09,sw)});
   while(hist.length&&now-hist[0].t>180)hist.shift();
   if(S.phase!=='bowling'||now-lastSw<700||hist.length<3)return;
@@ -149,7 +167,7 @@ function draw(now){
     g.fillStyle='#d62b2b';g.beginPath();g.arc(x,y,Math.max(3,19*(1-k*0.8)),0,7);g.fill()}
   /* bat */
   var ang=-0.5,bxp=W/2+36,byp=H*0.9;
-  if(S.swing){var s=Math.min(1,(now-S.swing.t0)/220);ang=-0.5+(S.swing.dir===0?-1.2:S.swing.dir*1.7)*Math.sin(s*Math.PI*0.9)}
+  if(live&&now-live.t<500){bxp=live.x;byp=live.y;ang=live.a}else if(S.swing){var s=Math.min(1,(now-S.swing.t0)/220);ang=-0.5+(S.swing.dir===0?-1.2:S.swing.dir*1.7)*Math.sin(s*Math.PI*0.9)}
   g.save();g.translate(bxp,byp);g.rotate(ang);g.fillStyle='#b8874a';g.fillRect(-9,-96,18,86);g.fillStyle='#3a2a18';g.fillRect(-4,-10,8,30);g.restore();
   requestAnimationFrame(draw);
 }
