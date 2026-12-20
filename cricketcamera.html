@@ -167,7 +167,7 @@ function draw(now){
     var x=f.from.x+(ex-f.from.x)*k,y=f.from.y+(ey-f.from.y)*k-Math.sin(k*Math.PI)*(f.big?H*0.25:H*0.08);
     g.fillStyle='#d62b2b';g.beginPath();g.arc(x,y,Math.max(3,19*(1-k*0.8)),0,7);g.fill()}
   /* bat */
-  var ang=-0.5,bxp=W/2+30,byp=H*0.88;
+  var ang=-0.5,bxp=W/2+30,byp=by(1)-50;
   var dtd=Math.min(100,now-lastD);lastD=now;var liveOn=live&&now-live.t<800;if(!liveOn)disp=null;
   if(liveOn){var k=1-Math.exp(-dtd/45);if(!disp)disp={x:live.tx,y:live.ty,a:live.ta};var dd=live.ta-disp.a;while(dd>Math.PI)dd-=2*Math.PI;while(dd<-Math.PI)dd+=2*Math.PI;disp.x+=(live.tx-disp.x)*k;disp.y+=(live.ty-disp.y)*k;disp.a+=dd*k;ang=Math.max(-1.7,Math.min(1.7,disp.a))}else if(S.swing){var s=Math.min(1,(now-S.swing.t0)/220);ang=-0.5+(S.swing.dir===0?-1.2:S.swing.dir*1.7)*Math.sin(s*Math.PI*0.9)}
   g.save();g.translate(bxp,byp);g.rotate(ang);g.fillStyle='#b8874a';g.fillRect(-10,-136,20,100);g.fillStyle='#3a2a18';g.fillRect(-4,-36,8,36);g.restore();
