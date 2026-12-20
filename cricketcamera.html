@@ -92,7 +92,7 @@ function swing(dx,dy,lag){
 }
 window.RPCricket={swing:swing};
 /* Camera: wrist speed and direction from MediaPipe Pose. Tune SPEED and LAG on a real phone. */
-var hand='R',live=null,okFrames=0,SPEED=4,LAG=0.06,vid=$('v'),pose=null,hist=[],lastSw=0,camOn=false,busy=false,lastF=0;
+var disp=null,lastD=0,miss=0,hand='R',live=null,okFrames=0,SPEED=4,LAG=0.06,vid=$('v'),pose=null,hist=[],lastSw=0,camOn=false,busy=false,lastF=0;
 var BASE='./vendor/mediapipe/',CDN='https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/';
 function loadPose(){return new Promise(function(ok){var s=document.createElement('script');s.src=CDN+'pose.js';s.onload=ok;s.onerror=ok;document.head.appendChild(s)})}
 $('hand').addEventListener('click',function(){hand=hand==='R'?'L':'R';this.textContent='Bat hand: '+(hand==='R'?'Right':'Left');hist=[];live=null});
@@ -120,16 +120,19 @@ function onPose(r){
   var p=r.poseLandmarks;
   if(!p){okFrames=0;setSt('Body not found. Add light and show your arm.');hist=[];return}
   var R=hand==='R',sh=p[R?12:11],el=p[R?14:13],wr=p[R?16:15];
-  var ok=sh.visibility>.4&&el.visibility>.4&&wr.visibility>.4;
-  okFrames=ok?okFrames+1:0;
-  setSt(ok?'':'Show your '+(R?'right':'left')+' arm, shoulder to hand.');
-  if(!ok){hist=[];return}
-  var now=performance.now();
+  var now=performance.now(),th=(live&&now-live.t<800)?.25:.4;
+  var ok=sh.visibility>th&&el.visibility>th&&wr.visibility>th;
+  if(ok){miss=0;okFrames++}else{miss++;if(miss>5){okFrames=0;hist=[]}}
+  setSt(ok||miss<=5?'':'Show your '+(R?'right':'left')+' arm, shoulder to hand.');
+  if(!ok)return;
   /* Live bat: sits on the wrist and points along the forearm (elbow to wrist), mirrored like the preview. */
   var tx=W*(1-wr.x),ty=H*(0.3+0.62*wr.y),ta=Math.atan2(-(wr.x-el.x),-(wr.y-el.y));
-  if(!live||now-live.t>500)live={x:tx,y:ty,a:ta,t:now};
-  var da=ta-live.a;while(da>Math.PI)da-=2*Math.PI;while(da<-Math.PI)da+=2*Math.PI;
-  live.a+=da*.55;live.x+=(tx-live.x)*.55;live.y+=(ty-live.y)*.55;live.t=now;
+  if(!live||now-live.t>800)live={tx:tx,ty:ty,ta:ta,t:now};
+  /* Adaptive smoothing: small jitter is damped hard, fast real movement passes through. */
+  var dd0=Math.hypot(tx-live.tx,ty-live.ty),al=Math.min(.8,.2+dd0/(W*.12)*.6);
+  var da=ta-live.ta;while(da>Math.PI)da-=2*Math.PI;while(da<-Math.PI)da+=2*Math.PI;
+  if(Math.abs(da)<.03)da=0;
+  live.tx+=(tx-live.tx)*al;live.ty+=(ty-live.ty)*al;live.ta+=da*Math.min(.7,.15+Math.abs(da)*.8);live.t=now;
   /* Swing speed: wrist relative to the shoulder, so a shaky phone hand does not count as a swing. */
   var ua=Math.max(.06,Math.hypot(sh.x-el.x,sh.y-el.y));
   hist.push({t:now,x:wr.x-sh.x,y:wr.y-sh.y,u:ua});
@@ -165,7 +168,8 @@ function draw(now){
     g.fillStyle='#d62b2b';g.beginPath();g.arc(x,y,Math.max(3,19*(1-k*0.8)),0,7);g.fill()}
   /* bat */
   var ang=-0.5,bxp=W/2+36,byp=H*0.9;
-  if(live&&now-live.t<500){bxp=live.x;byp=live.y;ang=live.a}else if(S.swing){var s=Math.min(1,(now-S.swing.t0)/220);ang=-0.5+(S.swing.dir===0?-1.2:S.swing.dir*1.7)*Math.sin(s*Math.PI*0.9)}
+  var dtd=Math.min(100,now-lastD);lastD=now;var liveOn=live&&now-live.t<800;if(!liveOn)disp=null;
+  if(liveOn){var k=1-Math.exp(-dtd/45);if(!disp)disp={x:live.tx,y:live.ty,a:live.ta};var dd=live.ta-disp.a;while(dd>Math.PI)dd-=2*Math.PI;while(dd<-Math.PI)dd+=2*Math.PI;disp.x+=(live.tx-disp.x)*k;disp.y+=(live.ty-disp.y)*k;disp.a+=dd*k;bxp=disp.x;byp=disp.y;ang=disp.a}else if(S.swing){var s=Math.min(1,(now-S.swing.t0)/220);ang=-0.5+(S.swing.dir===0?-1.2:S.swing.dir*1.7)*Math.sin(s*Math.PI*0.9)}
   g.save();g.translate(bxp,byp);g.rotate(ang);g.fillStyle='#b8874a';g.fillRect(-9,-96,18,86);g.fillStyle='#3a2a18';g.fillRect(-4,-10,8,30);g.restore();
   requestAnimationFrame(draw);
 }
