@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Swing Over: Camera Cricket</title>
+<meta name="claude:search" content="A one-over cricket batting game for phones. A ball comes down the pitch and you swipe to play a shot; timing decides whether it is a four, a six or a miss. Looks like a night-match scoreboard with a green pitch. Similar to Cricket Batter and other timing games.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Teko:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f2f5ee;--ink:#10231a;--panel:#ffffffee;--accent:#e8890c;--mute:#4b5d52;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#07120c;--ink:#eef6ea;--panel:#0d1f15ee;--accent:#ffb23e;--mute:#9db3a5}}
+:root[data-theme="dark"]{--bg:#07120c;--ink:#eef6ea;--panel:#0d1f15ee;--accent:#ffb23e;--mute:#9db3a5}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:Teko,system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#wrap{position:relative;height:100%;max-width:520px;margin:0 auto}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#hud{position:absolute;top:8px;left:0;right:0;display:flex;justify-content:space-between;padding:0 16px;font-size:30px;font-weight:700;color:#fff;text-shadow:0 2px 6px #000a;pointer-events:none}
+#hud small{display:block;font-size:16px;font-weight:500;opacity:.85;line-height:1}
+#msg{position:absolute;left:0;right:0;top:34%;text-align:center;font-size:64px;font-weight:700;color:#fff;text-shadow:0 3px 10px #000b;pointer-events:none;opacity:0;transition:opacity .15s}
+#msg.on{opacity:1}#msg span{display:block;font-size:24px;font-weight:500}
+#ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px}
+#card{background:var(--panel);color:var(--ink);border-radius:16px;padding:22px 24px;text-align:center;max-width:340px;box-shadow:0 10px 40px #0007}
+#card h1{margin:0;font-size:44px;line-height:1}#card p{margin:8px 0 16px;font-size:20px;color:var(--mute);line-height:1.2}
+#go{font:700 28px Teko,system-ui,sans-serif;background:var(--accent);color:#1b1100;border:0;border-radius:10px;padding:6px 30px;cursor:pointer}
+#hand{display:block;margin:12px auto 0;font:500 20px Teko,system-ui,sans-serif;background:none;color:var(--mute);border:1px solid var(--mute);border-radius:8px;padding:2px 14px;cursor:pointer}
+#go:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.hide{display:none!important}
+#v{position:absolute;left:10px;bottom:10px;width:84px;height:112px;object-fit:cover;border-radius:10px;transform:scaleX(-1);opacity:.85;background:#000}
+#st{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-size:22px;color:#ffd27a;text-shadow:0 2px 6px #000;pointer-events:none;padding:0 110px}
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="c"></canvas>
+<div id="hud"><div>Runs<small id="o">Over 0.0</small><span id="runs">0</span></div><div style="text-align:right">Wickets<small>2 in hand</small><span id="wk">2</span></div></div>
+<video id="v" playsinline muted></video><div id="st"></div>
+<div id="msg"></div>
+<div id="ov"><div id="card"><h1 id="t">Swing Over</h1><p id="d">Hold the phone in one hand and swing the other like a bat. Keep that arm in view, shoulder to hand. As the ball reaches the line, swing to your right for a drive, to your left for a pull, upward to loft it. Six balls, two wickets. Miss a ball on the stumps and you are bowled. A ball passing on your grip side is a wide.</p><button id="go">Play</button><button id="hand">Bat hand: Right</button></div></div>
+</div>
+<script src="./vendor/mediapipe/pose.js"></script>
+<script>
+(function(){
+var cv=document.getElementById('c'),g=cv.getContext('2d'),W=0,H=0,dpr=1;
+function fit(){dpr=Math.min(2,window.devicePixelRatio||1);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;g.setTransform(dpr,0,0,dpr,0,0)}
+fit();window.addEventListener('resize',fit);
+var $=function(i){return document.getElementById(i)};
+var S={phase:'idle',runs:0,wk:2,n:0,ball:null,swing:null,fly:null,best:0,msgT:0};
+try{S.best=+localStorage.getItem('sw_best')||0}catch(e){}
+var HIT=0.9;
+function pitchHalf(t){return W*(0.07+0.26*t)}
+function by(t){return H*(0.17+0.66*Math.pow(t,1.15))}
+function bx(t,x){return W/2+x*pitchHalf(t)*0.8}
+function newBall(){
+  var dur=1500-S.n*110+(Math.random()*240-120);
+  S.ball={t:0,x:(Math.random()<.4?(Math.random()*2-1)*0.12:(Math.random()<.5?-1:1)*(0.22+Math.random()*0.68)),t0:performance.now(),dur:dur,swung:false};
+  S.swing=null;S.fly=null;S.phase='bowling';
+}
+function show(a,b){var m=$('msg');m.innerHTML=a+(b?'<span>'+b+'</span>':'');m.classList.add('on');clearTimeout(S.msgT);S.msgT=setTimeout(function(){m.classList.remove('on')},900)}
+function hud(){$('runs').textContent=S.runs;$('wk').textContent=S.wk;$('o').textContent='Over '+Math.floor(S.n/6)+'.'+(S.n%6)}
+function after(ms){S.phase='wait';setTimeout(function(){if(S.n>=6||S.wk<=0)end();else nextBall()},ms)}
+function nextBall(){
+  if(!camOn){newBall();return}
+  S.phase='ready';S.ball=null;
+  (function wait(){
+    if(S.phase!=='ready')return;
+    if(okFrames<12){show('Get ready','Step back until your shoulders and arms show');setTimeout(wait,150);return}
+    var c=3;(function tick(){if(c===0){newBall();return}show(String(c),'Ball coming');c--;setTimeout(tick,650)})();
+  })();
+}
+function end(){
+  S.phase='over';var nb=S.runs>S.best;if(nb){S.best=S.runs;try{localStorage.setItem('sw_best',String(S.best))}catch(e){}}
+  $('t').textContent=S.runs+' runs';
+  $('d').textContent=(S.wk<=0?'All out. ':'Over complete. ')+(nb?'New best score.':'Best: '+S.best+'.');
+  $('go').textContent='Play again';$('ov').classList.remove('hide');
+}
+function start(){S.runs=0;S.wk=2;S.n=0;hud();$('ov').classList.add('hide');nextBall()}
+$('go').addEventListener('click',async function(){$('go').disabled=true;await initCam();$('go').disabled=false;start()});
+/* Shot logic. dx,dy = swipe vector. Exposed so a camera/wrist-speed tracker can call it. */
+function swing(dx,dy,lag){
+  if(S.phase!=='bowling'||S.ball.swung)return;
+  var b=S.ball;b.swung=true;
+  var kind=(dy<0&&-dy>Math.abs(dx)*0.8)?'Lofted drive':(dx>0?'Cover drive':'Pull shot');
+  var dir=kind==='Lofted drive'?0:(dx>0?1:-1);
+  var K=lag?1.5:1,d=Math.abs(b.t-(lag||0)-HIT),r,txt,sub=kind;
+  S.swing={t0:performance.now(),dir:dir};
+  if(d<0.035*K){r=6;txt='SIX!'}else if(d<0.08*K){r=4;txt='FOUR!'}else if(d<0.14*K){r=2;txt='2 runs'}else if(d<0.2*K){r=1;txt='Edge, 1 run'}else{r=-1}
+  if(r<0){b.missed=true;show('Missed','Too '+(b.t<HIT?'early':'late'));return}
+  S.runs+=r;S.n++;hud();show(txt,sub);
+  S.fly={t0:performance.now(),dir:dir,from:{x:bx(b.t,b.x),y:by(b.t)},big:r>=4};S.phase='hit';after(1100);
+}
+window.RPCricket={swing:swing};
+/* Camera: wrist speed and direction from MediaPipe Pose. Tune SPEED and LAG on a real phone. */
+var disp=null,lastD=0,miss=0,hand='R',live=null,okFrames=0,SPEED=4,LAG=0.06,vid=$('v'),pose=null,hist=[],lastSw=0,camOn=false,busy=false,lastF=0;
+var BASE='./vendor/mediapipe/',CDN='https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/';
+function loadPose(){return new Promise(function(ok){var s=document.createElement('script');s.src=CDN+'pose.js';s.onload=ok;s.onerror=ok;document.head.appendChild(s)})}
+$('hand').addEventListener('click',function(){hand=hand==='R'?'L':'R';this.textContent='Bat hand: '+(hand==='R'?'Right':'Left');hist=[];live=null});
+function setSt(t){$('st').textContent=t}
+async function initCam(){
+  if(camOn)return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){setSt('Camera needs https or localhost. Swipe mode is on.');return}
+  if(!window.Pose){setSt('Loading pose tracker...');await loadPose();BASE=CDN}
+  if(!window.Pose){setSt('Pose tracker not found. Swipe mode is on.');return}
+  setSt('Allow camera access');
+  try{
+    var st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}});
+    vid.srcObject=st;await vid.play();
+    pose=makePose();lastRes=performance.now();
+    camOn=true;setSt('');requestAnimationFrame(camLoop);
+    setInterval(function(){if(camOn&&performance.now()-lastRes>2000){setSt('Tracker froze. Restarting...');restartPose()}},1000);
+  }catch(e){setSt('Camera error: '+(e&&e.name||'unknown')+'. Swipe mode is on.')}
+}
+/* Watchdog: if the tracker stops answering, rebuild it instead of leaving the bat frozen. */
+var lastRes=0,busyAt=0;
+function makePose(){
+  var q=new Pose({locateFile:function(f){return BASE+f}});
+  q.setOptions({modelComplexity:0,smoothLandmarks:true,minDetectionConfidence:.5,minTrackingConfidence:.4});
+  q.onResults(onPose);return q;
+}
+function restartPose(){
+  lastRes=performance.now();busy=false;
+  try{pose.close()}catch(e){}
+  try{pose=makePose()}catch(e){setSt('Tracker restart failed. Swipe mode is on.')}
+}
+async function camLoop(t){
+  if(!camOn)return;requestAnimationFrame(camLoop);
+  if(vid.readyState<2)return;
+  if(busy){if(performance.now()-busyAt>1500){busy=false}return}
+  if(t-lastF<42)return;
+  busy=true;busyAt=performance.now();lastF=t;
+  try{await pose.send({image:vid})}catch(e){}
+  busy=false;
+}
+function onPose(r){
+  lastRes=performance.now();
+  var p=r.poseLandmarks;
+  if(!p){okFrames=0;setSt('Body not found. Add light and show your arm.');hist=[];return}
+  var R=hand==='R',sh=p[R?12:11],el=p[R?14:13],wr=p[R?16:15];
+  var now=performance.now(),th=(live&&now-live.t<800)?.25:.4;
+  var ok=sh.visibility>th&&el.visibility>th&&wr.visibility>th;
+  if(ok){miss=0;okFrames++}else{miss++;if(miss>5){okFrames=0;hist=[]}}
+  setSt(ok||miss<=5?'':'Show your '+(R?'right':'left')+' arm, shoulder to hand.');
+  if(!ok)return;
+  /* Live bat: sits on the wrist and points along the forearm (elbow to wrist), mirrored like the preview. */
+  var tx=W*(1-wr.x),ty=H*(0.3+0.62*wr.y),ta=Math.atan2(-(wr.x-el.x),-(wr.y-el.y));
+  if(!live||now-live.t>800)live={tx:tx,ty:ty,ta:ta,t:now};
+  /* Adaptive smoothing: small jitter is damped hard, fast real movement passes through. */
+  var dd0=Math.hypot(tx-live.tx,ty-live.ty),al=Math.min(.8,.2+dd0/(W*.12)*.6);
+  var da=ta-live.ta;while(da>Math.PI)da-=2*Math.PI;while(da<-Math.PI)da+=2*Math.PI;
+  if(Math.abs(da)<.03)da=0;
+  live.tx+=(tx-live.tx)*al;live.ty+=(ty-live.ty)*al;live.ta+=da*Math.min(.7,.15+Math.abs(da)*.8);live.t=now;
+  /* Swing speed: wrist relative to the shoulder, so a shaky phone hand does not count as a swing. */
+  var ua=Math.max(.06,Math.hypot(sh.x-el.x,sh.y-el.y));
+  hist.push({t:now,x:wr.x-sh.x,y:wr.y-sh.y,u:ua});
+  while(hist.length&&now-hist[0].t>180)hist.shift();
+  if(S.phase!=='bowling'||now-lastSw<700||hist.length<3)return;
+  var a=hist[0],c=hist[hist.length-1],dx=-(c.x-a.x)/a.u,dy=(c.y-a.y)/a.u,sp=Math.hypot(dx,dy)/((now-a.t)/1000);
+  if(sp>SPEED){lastSw=now;hist=[];swing(dx*100,dy*100,LAG)}
+}
+/* Input: swipe or arrow keys */
+var P=null;
+cv.addEventListener('pointerdown',function(e){P={x:e.clientX,y:e.clientY,done:false}});
+cv.addEventListener('pointermove',function(e){if(!P||P.done)return;var dx=e.clientX-P.x,dy=e.clientY-P.y;if(Math.hypot(dx,dy)>34){P.done=true;swing(dx,dy)}});
+window.addEventListener('pointerup',function(){P=null});
+window.addEventListener('keydown',function(e){var m={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1]}[e.key];if(m)swing(m[0]*100,m[1]*100)});
+function draw(now){
+  g.clearRect(0,0,W,H);
+  var sky=g.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#0a1a2e');sky.addColorStop(0.3,'#14402a');sky.addColorStop(1,'#0c2a1b');g.fillStyle=sky;g.fillRect(0,0,W,H);
+  /* pitch */
+  g.fillStyle='#c9b27a';g.beginPath();g.moveTo(W/2-pitchHalf(0)*0.35,by(0));g.lineTo(W/2+pitchHalf(0)*0.35,by(0));g.lineTo(W/2+pitchHalf(1),by(1));g.lineTo(W/2-pitchHalf(1),by(1));g.closePath();g.fill();
+  g.strokeStyle='#fff8';g.lineWidth=2;g.beginPath();g.moveTo(W/2-pitchHalf(HIT)*1.05,by(HIT));g.lineTo(W/2+pitchHalf(HIT)*1.05,by(HIT));g.stroke();
+  /* stumps */
+  var sx=W/2,sy=by(1)+4;g.fillStyle='#f3e9c8';for(var i=-1;i<=1;i++)g.fillRect(sx+i*14-3,sy-46,6,50);
+  /* ball */
+  var b=S.ball;
+  if(b&&(S.phase==='bowling'||S.phase==='missed')){
+    b.t=Math.min(1.12,(now-b.t0)/b.dur);
+    if(S.phase==='bowling'&&b.t>=1.0){
+      var gs=(hand==='R'?1:-1);
+      if(Math.abs(b.x)<0.16){S.phase='out';S.wk--;S.n++;hud();show('Bowled!','Wicket down');after(1100)}
+      else if(b.x*gs>0.2){S.phase='wide';S.runs+=1;hud();show('Wide ball','+1 run, bowl it again');after(1000)}
+      else{S.phase='dot';S.n++;hud();show('Dot ball','Missed the stumps');after(900)}
+    }
+    var t=Math.min(1,b.t),r=4+15*t;g.fillStyle='#d62b2b';g.beginPath();g.arc(bx(t,b.x),by(t),r,0,7);g.fill();
+    g.strokeStyle='#fff9';g.lineWidth=1.5;g.beginPath();g.arc(bx(t,b.x),by(t),r*0.7,0.6,2.5);g.stroke();
+  }else if((S.phase==='out'||S.phase==='wide'||S.phase==='dot')&&b){var t2=1;g.fillStyle='#d62b2b';g.beginPath();g.arc(bx(t2,b.x),by(t2)-10,19,0,7);g.fill()}
+  if(S.fly){var k=Math.min(1,(now-S.fly.t0)/900),f=S.fly,ex=f.from.x+(f.dir*W*0.9),ey=f.dir===0?-40:H*0.28;
+    var x=f.from.x+(ex-f.from.x)*k,y=f.from.y+(ey-f.from.y)*k-Math.sin(k*Math.PI)*(f.big?H*0.25:H*0.08);
+    g.fillStyle='#d62b2b';g.beginPath();g.arc(x,y,Math.max(3,19*(1-k*0.8)),0,7);g.fill()}
+  /* bat */
+  var ang=-0.5,bxp=W/2+(hand==='R'?30:-30),byp=by(1)-50;
+  var dtd=Math.min(100,now-lastD);lastD=now;var liveOn=live&&now-live.t<800;if(!liveOn)disp=null;
+  if(liveOn){var k=1-Math.exp(-dtd/45);if(!disp)disp={x:live.tx,y:live.ty,a:live.ta};var dd=live.ta-disp.a;while(dd>Math.PI)dd-=2*Math.PI;while(dd<-Math.PI)dd+=2*Math.PI;disp.x+=(live.tx-disp.x)*k;disp.y+=(live.ty-disp.y)*k;disp.a+=dd*k;ang=Math.max(-1.7,Math.min(1.7,disp.a))}else if(S.swing){var s=Math.min(1,(now-S.swing.t0)/220);ang=-0.5+(S.swing.dir===0?-1.2:S.swing.dir*1.7)*Math.sin(s*Math.PI*0.9)}
+  g.save();g.translate(bxp,byp);g.rotate(ang);g.fillStyle='#b8874a';g.fillRect(-10,-136,20,100);g.fillStyle='#3a2a18';g.fillRect(-4,-36,8,36);g.restore();
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);hud();
+})();
+</script>
+</body>
+</html>
