@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Swing Over: Camera Cricket</title>
+<title>Swing</title>
 <meta name="claude:search" content="A one-over cricket batting game for phones. A ball comes down the pitch and you swipe to play a shot; timing decides whether it is a four, a six or a miss. Looks like a night-match scoreboard with a green pitch. Similar to Cricket Batter and other timing games.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -194,7 +194,7 @@ function draw(now){
     if(!disp)disp={x:live.tx,y:live.ty,a:live.ta};
     var dd=live.ta-disp.a;while(dd>Math.PI)dd-=2*Math.PI;while(dd<-Math.PI)dd+=2*Math.PI;
     disp.x+=(live.tx-disp.x)*k;disp.y+=(live.ty-disp.y)*k;disp.a+=dd*k;
-    ang=Math.max(-1.7,Math.min(1.7,disp.a));
+    ang=disp.x>W/2?Math.PI/2:-Math.PI/2;
     bxp=disp.x;byp=disp.y;
   }
   else if(S.swing){var s=Math.min(1,(now-S.swing.t0)/220);ang=-0.5+(S.swing.dir===0?-1.2:S.swing.dir*1.7)*Math.sin(s*Math.PI*0.9)}
