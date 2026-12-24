@@ -36,7 +36,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 <div id="hud"><div>Runs<small id="o">Over 0.0</small><span id="runs">0</span></div><div style="text-align:right">Wickets<small>2 in hand</small><span id="wk">2</span></div></div>
 <video id="v" playsinline muted></video><div id="st"></div>
 <div id="msg"></div>
-<div id="ov"><div id="card"><h1 id="t">Swing Over</h1><p id="d">Hold the phone in one hand and swing the other like a bat. Keep that arm in view, shoulder to hand. As the ball reaches the line, swing to your right for a drive, to your left for a pull, upward to loft it. Six balls, two wickets.</p><button id="go">Play</button><button id="hand">Bat hand: Right</button></div></div>
+<div id="ov"><div id="card"><h1 id="t">Swing Over</h1><p id="d">Hold the phone in one hand and swing the other like a bat. Keep that arm in view, shoulder to hand. As the ball reaches the line, swing to your right for a drive, to your left for a pull, upward to loft it. Six balls, two wickets. Miss a ball on the stumps and you are bowled. A ball passing on your grip side is a wide.</p><button id="go">Play</button><button id="hand">Bat hand: Right</button></div></div>
 </div>
 <script src="./vendor/mediapipe/pose.js"></script>
 <script>
@@ -53,7 +53,7 @@ function by(t){return H*(0.17+0.66*Math.pow(t,1.15))}
 function bx(t,x){return W/2+x*pitchHalf(t)*0.8}
 function newBall(){
   var dur=1500-S.n*110+(Math.random()*240-120);
-  S.ball={t:0,x:(Math.random()*2-1)*0.9,t0:performance.now(),dur:dur,swung:false};
+  S.ball={t:0,x:(Math.random()<.4?(Math.random()*2-1)*0.12:(Math.random()<.5?-1:1)*(0.22+Math.random()*0.68)),t0:performance.now(),dur:dur,swung:false};
   S.swing=null;S.fly=null;S.phase='bowling';
 }
 function show(a,b){var m=$('msg');m.innerHTML=a+(b?'<span>'+b+'</span>':'');m.classList.add('on');clearTimeout(S.msgT);S.msgT=setTimeout(function(){m.classList.remove('on')},900)}
@@ -85,8 +85,7 @@ function swing(dx,dy,lag){
   var K=lag?1.5:1,d=Math.abs(b.t-(lag||0)-HIT),r,txt,sub=kind;
   S.swing={t0:performance.now(),dir:dir};
   if(d<0.035*K){r=6;txt='SIX!'}else if(d<0.08*K){r=4;txt='FOUR!'}else if(d<0.14*K){r=2;txt='2 runs'}else if(d<0.2*K){r=1;txt='Edge, 1 run'}else{r=-1}
-  if(r<0){b.miss=true;S.n++;hud();show('Missed','Too '+(b.t<HIT?'early':'late')+': dot ball');
-    S.phase='missed';setTimeout(function(){after(500)},Math.max(0,(1-b.t)*b.dur));return}
+  if(r<0){b.missed=true;show('Missed','Too '+(b.t<HIT?'early':'late'));return}
   S.runs+=r;S.n++;hud();show(txt,sub);
   S.fly={t0:performance.now(),dir:dir,from:{x:bx(b.t,b.x),y:by(b.t)},big:r>=4};S.phase='hit';after(1100);
 }
@@ -159,15 +158,20 @@ function draw(now){
   var b=S.ball;
   if(b&&(S.phase==='bowling'||S.phase==='missed')){
     b.t=Math.min(1.12,(now-b.t0)/b.dur);
-    if(S.phase==='bowling'&&b.t>=1.0&&!b.swung){S.phase='out';S.wk--;S.n++;hud();show('Bowled!','Wicket down');after(1100)}
+    if(S.phase==='bowling'&&b.t>=1.0){
+      var gs=(hand==='R'?1:-1);
+      if(Math.abs(b.x)<0.16){S.phase='out';S.wk--;S.n++;hud();show('Bowled!','Wicket down');after(1100)}
+      else if(b.x*gs>0.2){S.phase='wide';S.runs+=1;hud();show('Wide ball','+1 run, bowl it again');after(1000)}
+      else{S.phase='dot';S.n++;hud();show('Dot ball','Missed the stumps');after(900)}
+    }
     var t=Math.min(1,b.t),r=4+15*t;g.fillStyle='#d62b2b';g.beginPath();g.arc(bx(t,b.x),by(t),r,0,7);g.fill();
     g.strokeStyle='#fff9';g.lineWidth=1.5;g.beginPath();g.arc(bx(t,b.x),by(t),r*0.7,0.6,2.5);g.stroke();
-  }else if(S.phase==='out'&&b){var t2=1;g.fillStyle='#d62b2b';g.beginPath();g.arc(bx(t2,b.x),by(t2)-10,19,0,7);g.fill()}
+  }else if((S.phase==='out'||S.phase==='wide'||S.phase==='dot')&&b){var t2=1;g.fillStyle='#d62b2b';g.beginPath();g.arc(bx(t2,b.x),by(t2)-10,19,0,7);g.fill()}
   if(S.fly){var k=Math.min(1,(now-S.fly.t0)/900),f=S.fly,ex=f.from.x+(f.dir*W*0.9),ey=f.dir===0?-40:H*0.28;
     var x=f.from.x+(ex-f.from.x)*k,y=f.from.y+(ey-f.from.y)*k-Math.sin(k*Math.PI)*(f.big?H*0.25:H*0.08);
     g.fillStyle='#d62b2b';g.beginPath();g.arc(x,y,Math.max(3,19*(1-k*0.8)),0,7);g.fill()}
   /* bat */
-  var ang=-0.5,bxp=W/2+30,byp=by(1)-50;
+  var ang=-0.5,bxp=W/2+(hand==='R'?30:-30),byp=by(1)-50;
   var dtd=Math.min(100,now-lastD);lastD=now;var liveOn=live&&now-live.t<800;if(!liveOn)disp=null;
   if(liveOn){var k=1-Math.exp(-dtd/45);if(!disp)disp={x:live.tx,y:live.ty,a:live.ta};var dd=live.ta-disp.a;while(dd>Math.PI)dd-=2*Math.PI;while(dd<-Math.PI)dd+=2*Math.PI;disp.x+=(live.tx-disp.x)*k;disp.y+=(live.ty-disp.y)*k;disp.a+=dd*k;ang=Math.max(-1.7,Math.min(1.7,disp.a))}else if(S.swing){var s=Math.min(1,(now-S.swing.t0)/220);ang=-0.5+(S.swing.dir===0?-1.2:S.swing.dir*1.7)*Math.sin(s*Math.PI*0.9)}
   g.save();g.translate(bxp,byp);g.rotate(ang);g.fillStyle='#b8874a';g.fillRect(-10,-136,20,100);g.fillStyle='#3a2a18';g.fillRect(-4,-36,8,36);g.restore();
